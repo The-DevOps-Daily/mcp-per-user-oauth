@@ -1,0 +1,17 @@
+{
+  "name": "mcp-per-user-oauth",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Per-user GitHub OAuth for agent tool calls: Arcade vs a hand-rolled encrypted token store, measured.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test:offline": "node scripts/test-offline.mjs",
+    "bench:store": "node scripts/bench-store-overhead.mjs",
+    "summarize": "node scripts/summarize.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@arcadeai/arcadejs": "2.4.2"
+  }
+}
