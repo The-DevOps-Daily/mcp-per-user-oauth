@@ -358,6 +358,19 @@ for (const singleFlight of [false, true]) {
   mock.close();
 }
 
+{
+  const { mock, auth, store } = await setup('pending-mid-refresh', { accessTtlS: 1 }, { refreshSkewMs: 0 });
+  await consent(auth, 'app-user-a', 'alice');
+  await new Promise((r) => setTimeout(r, 1200));
+  const orig = auth.tokenRequest.bind(auth);
+  // A revoke starts while a successful refresh is in flight.
+  auth.tokenRequest = async (p) => { const t = await orig(p); store.markRevocationPending('app-user-a', 'github'); return t; };
+  const e = await caught(() => auth.refresh('app-user-a', store.get('app-user-a', 'github')));
+  auth.tokenRequest = orig;
+  check('a refresh that finishes after a revoke started does not hand out the token', e instanceof RevocationPending, { error: e?.message });
+  mock.close();
+}
+
 log.close();
 rmSync(dir, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');

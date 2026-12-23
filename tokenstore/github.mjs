@@ -94,7 +94,11 @@ export class GitHubUserAuth {
     try {
       const t = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: rec.refresh_token });
       if (!this.store.putRefresh(userId, this.provider, t)) throw new NeedsAuth(userId, 'revoked during refresh');
-      return this.store.get(userId, this.provider);
+      // A revoke can start while the refresh is in flight: check the row again before handing it out.
+      const cur = this.store.get(userId, this.provider);
+      if (!cur) throw new NeedsAuth(userId, 'revoked during refresh');
+      if (cur.revocation_pending) throw new RevocationPending(userId, 'revocation not confirmed upstream');
+      return cur;
     } catch (e) {
       this.counters.refreshFailures++;
       if (e.code === 'bad_refresh_token') {

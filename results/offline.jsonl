@@ -1,41 +1,42 @@
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.323Z","check":"user A reads own private repo","pass":true,"status":200}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.325Z","check":"user A cannot see user B private repo (404)","pass":true,"status":404}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.325Z","check":"user B reads own private repo","pass":true,"status":200}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.326Z","check":"stored login matches consenting GitHub user","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.337Z","check":"row copied to another user fails to decrypt (AAD)","pass":true,"error":"Unsupported state or unable to authenticate data"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.339Z","check":"no plaintext ghu_/ghr_ token in the database row (decrypted row does have one)","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.456Z","check":"replayed OAuth state is rejected","pass":true,"error":"unknown, reused or expired state"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:54.484Z","check":"code without PKCE verifier is refused","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:56.038Z","check":"expired token refreshed transparently","pass":true,"status":200,"refreshes":1,"first_call_ms":116.62}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:56.039Z","check":"refresh token rotated on refresh","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:57.560Z","check":"without single-flight the race breaks calls (expected failure mode)","pass":true,"single_flight":false,"ok_calls":1,"failed_calls":9,"refresh_requests":10,"bad_refresh":9,"user_still_authorized":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:55:59.022Z","check":"single-flight refresh: 10/10 calls succeed, 1 refresh","pass":true,"single_flight":true,"ok_calls":10,"failed_calls":0,"refresh_requests":1,"bad_refresh":0,"user_still_authorized":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.352Z","check":"two replicas, in-process single-flight only: race still breaks calls (expected failure mode)","pass":true,"ok_calls":5,"failed_calls":5,"refresh_requests":2,"bad_refresh":1,"user_still_authorized":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.479Z","check":"revoke A: grant deleted upstream (204)","pass":true,"revoked":true,"status":204,"refreshed":false}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.479Z","check":"revoke A: next A call asks for authorization","pass":true,"reason":"no token"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.479Z","check":"revoke A: old A token is dead at the provider (401)","pass":true,"status":401}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.479Z","check":"revoke A: B still works","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.490Z","check":"external revoke: first call gets 401 and turns into an auth prompt","pass":true,"reason":"token rejected by GitHub (401)"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.534Z","check":"app: unparseable request URL gets the app 400 (not a crash), server stays up","pass":true,"first_line":"HTTP/1.1 400 Bad Request","next_status":200}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.539Z","check":"app: /ts/start without a session is refused (401)","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.542Z","check":"app: /login with an unknown user is refused (400)","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.545Z","check":"app: session cookie is a random server-side id, no user input in Set-Cookie","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.572Z","check":"login CSRF: attacker callback in victim browser is refused before code exchange","pass":true,"status":400,"token_requests":0}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.601Z","check":"login CSRF: refused even while the victim has its own flow open","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.613Z","check":"callback with the right binding but another session user is refused","pass":true,"error":"state belongs to another user"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.648Z","check":"app: the same browser completes its own flow","pass":true,"status":200}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.655Z","check":"arcade verify: session without a started flow is refused before confirmUser","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.667Z","check":"arcade verify: flow started by another session is refused","pass":true,"status":403}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:00.670Z","check":"arcade verify: own flow is confirmed for the session user","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:01.965Z","check":"grant endpoint refuses an expired token (404), so revoke must refresh first","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:02.008Z","check":"revoke with an expired token: refresh, then 204, then row deleted","pass":true,"revoked":true,"status":204,"refreshed":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.291Z","check":"grant endpoint 500: revoke throws RevocationPending and keeps the row marked pending","pass":true,"error":"user app-user-a: revocation pending (grant endpoint returned 500)"}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.292Z","check":"pending stays set after the refresh done inside revoke","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.292Z","check":"the not-yet-revoked token still works upstream (why deleting the row would fail open)","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.293Z","check":"tool calls are blocked while revocation is pending","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.303Z","check":"retry after the outage: 204, row deleted, token dead upstream","pass":true,"revoked":true,"status":204,"refreshed":false}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.387Z","check":"a new consent replaces a pending row","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.450Z","check":"401 on a revocation-pending row keeps the row for revoke()","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:03.511Z","check":"401 for an old token does not delete the newer row","pass":true,"status":200,"full_name":"alice/private-notes","private":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:04.786Z","check":"bad_refresh_token on a revocation-pending row keeps the row","pass":true}
-{"stamp":"8f5c629f126357d0","ts":"2026-12-23T16:56:06.036Z","check":"bad_refresh_token after another writer refreshed keeps the newer row","pass":true,"error":"user app-user-a: token changed while refreshing, retry"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.032Z","check":"user A reads own private repo","pass":true,"status":200}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.033Z","check":"user A cannot see user B private repo (404)","pass":true,"status":404}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.034Z","check":"user B reads own private repo","pass":true,"status":200}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.035Z","check":"stored login matches consenting GitHub user","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.041Z","check":"row copied to another user fails to decrypt (AAD)","pass":true,"error":"Unsupported state or unable to authenticate data"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.043Z","check":"no plaintext ghu_/ghr_ token in the database row (decrypted row does have one)","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.083Z","check":"replayed OAuth state is rejected","pass":true,"error":"unknown, reused or expired state"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:41.106Z","check":"code without PKCE verifier is refused","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:42.414Z","check":"expired token refreshed transparently","pass":true,"status":200,"refreshes":1,"first_call_ms":15.78}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:42.414Z","check":"refresh token rotated on refresh","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:43.773Z","check":"without single-flight the race breaks calls (expected failure mode)","pass":true,"single_flight":false,"ok_calls":1,"failed_calls":9,"refresh_requests":10,"bad_refresh":9,"user_still_authorized":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:45.138Z","check":"single-flight refresh: 10/10 calls succeed, 1 refresh","pass":true,"single_flight":true,"ok_calls":10,"failed_calls":0,"refresh_requests":1,"bad_refresh":0,"user_still_authorized":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.619Z","check":"two replicas, in-process single-flight only: race still breaks calls (expected failure mode)","pass":true,"ok_calls":5,"failed_calls":5,"refresh_requests":2,"bad_refresh":1,"user_still_authorized":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.744Z","check":"revoke A: grant deleted upstream (204)","pass":true,"revoked":true,"status":204,"refreshed":false}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.744Z","check":"revoke A: next A call asks for authorization","pass":true,"reason":"no token"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.744Z","check":"revoke A: old A token is dead at the provider (401)","pass":true,"status":401}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.745Z","check":"revoke A: B still works","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.754Z","check":"external revoke: first call gets 401 and turns into an auth prompt","pass":true,"reason":"token rejected by GitHub (401)"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.803Z","check":"app: unparseable request URL gets the app 400 (not a crash), server stays up","pass":true,"first_line":"HTTP/1.1 400 Bad Request","next_status":200}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.810Z","check":"app: /ts/start without a session is refused (401)","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.814Z","check":"app: /login with an unknown user is refused (400)","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.820Z","check":"app: session cookie is a random server-side id, no user input in Set-Cookie","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.851Z","check":"login CSRF: attacker callback in victim browser is refused before code exchange","pass":true,"status":400,"token_requests":0}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.885Z","check":"login CSRF: refused even while the victim has its own flow open","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.899Z","check":"callback with the right binding but another session user is refused","pass":true,"error":"state belongs to another user"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.944Z","check":"app: the same browser completes its own flow","pass":true,"status":200}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.952Z","check":"arcade verify: session without a started flow is refused before confirmUser","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.969Z","check":"arcade verify: flow started by another session is refused","pass":true,"status":403}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:46.980Z","check":"arcade verify: own flow is confirmed for the session user","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:48.254Z","check":"grant endpoint refuses an expired token (404), so revoke must refresh first","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:48.282Z","check":"revoke with an expired token: refresh, then 204, then row deleted","pass":true,"revoked":true,"status":204,"refreshed":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.575Z","check":"grant endpoint 500: revoke throws RevocationPending and keeps the row marked pending","pass":true,"error":"user app-user-a: revocation pending (grant endpoint returned 500)"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.575Z","check":"pending stays set after the refresh done inside revoke","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.575Z","check":"the not-yet-revoked token still works upstream (why deleting the row would fail open)","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.576Z","check":"tool calls are blocked while revocation is pending","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.606Z","check":"retry after the outage: 204, row deleted, token dead upstream","pass":true,"revoked":true,"status":204,"refreshed":false}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.702Z","check":"a new consent replaces a pending row","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.767Z","check":"401 on a revocation-pending row keeps the row for revoke()","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:49.826Z","check":"401 for an old token does not delete the newer row","pass":true,"status":200,"full_name":"alice/private-notes","private":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:51.098Z","check":"bad_refresh_token on a revocation-pending row keeps the row","pass":true}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:52.348Z","check":"bad_refresh_token after another writer refreshed keeps the newer row","pass":true,"error":"user app-user-a: token changed while refreshing, retry"}
+{"stamp":"2e37a73d8033745f","ts":"2026-12-23T16:59:53.625Z","check":"a refresh that finishes after a revoke started does not hand out the token","pass":true,"error":"user app-user-a: revocation pending (revocation not confirmed upstream)"}
