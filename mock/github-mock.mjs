@@ -12,7 +12,8 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
   const access = new Map();
   const refresh = new Map();
   const tok = (p) => `${p}_${randomBytes(18).toString('hex')}`;
-  const stats = { tokenCalls: 0, refreshCalls: 0, badRefresh: 0, apiCalls: 0, api401: 0 };
+  const stats = { tokenCalls: 0, refreshCalls: 0, badRefresh: 0, apiCalls: 0, api401: 0, grantCalls: 0 };
+  let grantStatus = null; // set to force an error status from the grant endpoint
 
   function issue(login) {
     const a = tok('ghu');
@@ -74,8 +75,10 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
     if (grant && req.method === 'DELETE') {
       const basic = Buffer.from((req.headers.authorization || '').replace('Basic ', ''), 'base64').toString();
       if (basic !== `${clientId}:${clientSecret}`) return json(res, 401, {});
+      stats.grantCalls++;
+      if (grantStatus) return json(res, grantStatus, { message: 'forced' });
       const a = access.get(JSON.parse(body || '{}').access_token);
-      if (!a) return json(res, 404, {});
+      if (!a || a.exp < Date.now()) return json(res, 404, { message: 'Not Found' }); // needs a live token
       for (const m of [access, refresh]) for (const [k, v] of m) if (v.login === a.login) m.delete(k);
       res.writeHead(204);
       return res.end();
@@ -102,6 +105,8 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
     const base = `http://127.0.0.1:${server.address().port}`;
     resolve({ base, stats, close: () => server.close(),
+      setGrantStatus: (code) => { grantStatus = code; },
+      tokenWorks: (token) => { const a = access.get(token); return !!a && a.exp >= Date.now(); },
       revokeExternally: (login) => { // the user clicks "Revoke" in GitHub settings
         for (const m of [access, refresh]) for (const [k, v] of m) if (v.login === login) m.delete(k);
       } });

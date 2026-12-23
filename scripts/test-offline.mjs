@@ -8,11 +8,13 @@ import { join } from 'node:path';
 import { startMock } from '../mock/github-mock.mjs';
 import { TokenStore } from '../tokenstore/store.mjs';
 import { loadKeys } from '../tokenstore/crypto.mjs';
-import { GitHubUserAuth, NeedsAuth, githubGetRepo } from '../tokenstore/github.mjs';
+import { createServer } from 'node:http';
+import { GitHubUserAuth, NeedsAuth, RevocationPending, githubGetRepo } from '../tokenstore/github.mjs';
+import { createAuthorizeApp } from '../app/authorize-app.mjs';
 import { stampOf, openRun } from '../lib/runlog.mjs';
 
 const CODE = ['scripts/test-offline.mjs', 'mock/github-mock.mjs', 'tokenstore/store.mjs',
-  'tokenstore/crypto.mjs', 'tokenstore/github.mjs'];
+  'tokenstore/crypto.mjs', 'tokenstore/github.mjs', 'app/authorize-app.mjs'];
 const stamp = stampOf(CODE, { v: 1 });
 rmSync(join(import.meta.dirname, '..', 'results', 'offline.jsonl'), { force: true });
 const log = openRun('offline.jsonl', stamp);
@@ -44,15 +46,18 @@ async function setup(name, mockOpts = {}, authOpts = {}) {
 // Simulates the user's browser: follow the consent redirect, hand the
 // code + state to the app's callback handler.
 async function consent(auth, appUser, ghLogin) {
-  const url = auth.authorizeUrl(appUser) + `&login=${ghLogin}`;
+  const binding = randomBytes(16).toString('hex');
+  const url = auth.authorizeUrl(appUser, binding) + `&login=${ghLogin}`;
   const r = await fetch(url, { redirect: 'manual' });
   const back = new URL(r.headers.get('location'));
-  return { back, result: await auth.handleCallback(Object.fromEntries(back.searchParams)) };
+  return { back, binding,
+    result: await auth.handleCallback(Object.fromEntries(back.searchParams), { binding, sessionUser: appUser }) };
 }
 
-const expectNeedsAuth = async (fn) => {
-  try { await fn(); return null; } catch (e) { return e instanceof NeedsAuth ? e : e; }
+const caught = async (fn) => {
+  try { await fn(); return null; } catch (e) { return e; }
 };
+const expectNeedsAuth = caught;
 
 // 1. Two users, each sees only their own private repo.
 {
@@ -80,13 +85,14 @@ const expectNeedsAuth = async (fn) => {
     !/gh[ur]_/.test(raw) && /^ghu_/.test(store.get('app-user-a', 'github').access_token));
 
   // 3. State is single use: replaying a callback is rejected.
-  const { back } = await consent(auth, 'app-user-a', 'alice');
+  const { back, binding } = await consent(auth, 'app-user-a', 'alice');
   let replay = null;
-  try { await auth.handleCallback(Object.fromEntries(back.searchParams)); } catch (e) { replay = e.message; }
+  try { await auth.handleCallback(Object.fromEntries(back.searchParams), { binding, sessionUser: 'app-user-a' }); }
+  catch (e) { replay = e.message; }
   check('replayed OAuth state is rejected', /state/.test(replay || ''), { error: replay });
 
   // 4. PKCE: a stolen code without the verifier fails at the token endpoint.
-  const u = new URL(auth.authorizeUrl('app-user-a') + '&login=alice');
+  const u = new URL(auth.authorizeUrl('app-user-a', 'b') + '&login=alice');
   const loc = new URL((await fetch(u, { redirect: 'manual' })).headers.get('location'));
   const r = await fetch(new URL('/login/oauth/access_token', mock.base), { method: 'POST',
     body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, code: loc.searchParams.get('code') }) });
@@ -163,6 +169,133 @@ for (const singleFlight of [false, true]) {
   mock.revokeExternally('bob');
   const e = await expectNeedsAuth(() => githubGetRepo(auth, 'app-user-b', { owner: 'bob', repo: 'private-notes' }));
   check('external revoke: first call gets 401 and turns into an auth prompt', e instanceof NeedsAuth, { reason: e?.reason });
+  mock.close();
+}
+
+// 9. Consent web app: sessions, login CSRF, Arcade verifier binding.
+{
+  const { mock, auth, store } = await setup('app');
+  const confirms = [];
+  const flows = new Map(); // flow_id -> auth id, as Arcade would know it
+  let n = 0;
+  const fakeArcade = { auth: {
+    start: async (user) => { const id = `auth-${++n}`; flows.set(`flow-${n}`, id); return { id, status: 'pending', url: `https://arcade.invalid/${id}` }; },
+    confirmUser: async ({ flow_id, user_id }) => { confirms.push({ flow_id, user_id }); return { auth_id: flows.get(flow_id) }; },
+    waitForCompletion: async () => ({ status: 'completed' }),
+  } };
+  const users = [{ appUser: 'app-user-a', login: 'alice' }, { appUser: 'app-user-b', login: 'bob' }];
+  const server = createServer(createAuthorizeApp({ ts: auth, arcade: fakeArcade, users }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  // A browser: its own cookie jar.
+  const browser = () => {
+    const jar = new Map();
+    return { jar, async get(path) {
+      const r = await fetch(path.startsWith('http') ? path : base + path, { redirect: 'manual',
+        headers: { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+      for (const c of r.headers.getSetCookie()) { const [kv] = c.split(';'); const [k, v] = kv.split('='); v ? jar.set(k, v) : jar.delete(k); }
+      return r;
+    } };
+  };
+
+  const anon = browser();
+  check('app: /ts/start without a session is refused (401)', (await anon.get('/ts/start')).status === 401);
+  check('app: /login with an unknown user is refused (400)', (await anon.get('/login?as=app-user-a%0d%0aSet-Cookie:x=1')).status === 400);
+
+  const victim = browser();
+  await victim.get('/login?as=a');
+  const sidOk = /^[0-9a-f]{64}$/.test(victim.jar.get('sid') || '');
+  check('app: session cookie is a random server-side id, no user input in Set-Cookie', sidOk && !victim.jar.has('app_user'));
+
+  // Login CSRF: the attacker runs consent with their own GitHub account and
+  // sends the resulting callback URL to the signed-in victim.
+  const attacker = browser();
+  await attacker.get('/login?as=b');
+  const toGithub = (await attacker.get('/ts/start')).headers.get('location');
+  const evilCallback = (await fetch(toGithub + '&login=mallory', { redirect: 'manual' })).headers.get('location');
+  const tokenCallsBefore = mock.stats.tokenCalls;
+  const hit = await victim.get(evilCallback.replace('http://127.0.0.1:8787', base));
+  check('login CSRF: attacker callback in victim browser is refused before code exchange',
+    hit.status === 400 && mock.stats.tokenCalls === tokenCallsBefore && !store.get('app-user-a', 'github'),
+    { status: hit.status, token_requests: mock.stats.tokenCalls - tokenCallsBefore });
+  // Same, while the victim has a flow of their own in progress (bind cookie set).
+  await victim.get('/ts/start');
+  const toGithub2 = (await attacker.get('/ts/start')).headers.get('location');
+  const evilCallback2 = (await fetch(toGithub2 + '&login=mallory', { redirect: 'manual' })).headers.get('location');
+  const hit2 = await victim.get(evilCallback2.replace('http://127.0.0.1:8787', base));
+  check('login CSRF: refused even while the victim has its own flow open', hit2.status === 400 && !store.get('app-user-a', 'github'));
+  // Library check: correct binding but another session user.
+  const bnd = randomBytes(8).toString('hex');
+  const back = new URL((await fetch(auth.authorizeUrl('app-user-b', bnd) + '&login=bob', { redirect: 'manual' })).headers.get('location'));
+  const e = await caught(() => auth.handleCallback(Object.fromEntries(back.searchParams), { binding: bnd, sessionUser: 'app-user-a' }));
+  check('callback with the right binding but another session user is refused', /another user/.test(e?.message || ''), { error: e?.message });
+
+  // Legit flow, same browser from start to callback.
+  const legit = browser();
+  await legit.get('/login?as=a');
+  const go = (await legit.get('/ts/start')).headers.get('location');
+  const cb = (await fetch(go + '&login=alice', { redirect: 'manual' })).headers.get('location');
+  const ok = await legit.get(cb.replace('http://127.0.0.1:8787', base));
+  check('app: the same browser completes its own flow', ok.status === 200 && store.get('app-user-a', 'github')?.login === 'alice',
+    { status: ok.status });
+
+  // Arcade verifier.
+  const idle = browser();
+  await idle.get('/login?as=b');
+  const v0 = await idle.get('/arcade/verify?flow_id=flow-1');
+  check('arcade verify: session without a started flow is refused before confirmUser', v0.status === 403 && confirms.length === 0);
+  const a = browser();
+  await a.get('/login?as=a');
+  await a.get('/arcade/start'); // flow-1 / auth-1
+  await idle.get('/arcade/start'); // flow-2 / auth-2 for user B
+  const v1 = await idle.get('/arcade/verify?flow_id=flow-1');
+  check('arcade verify: flow started by another session is refused', v1.status === 403 && confirms.at(-1).user_id === 'app-user-b',
+    { status: v1.status });
+  const v2 = await a.get('/arcade/verify?flow_id=flow-1');
+  check('arcade verify: own flow is confirmed for the session user', v2.status === 200 && confirms.at(-1).user_id === 'app-user-a');
+  server.close();
+  mock.close();
+}
+
+// 10. Revoke fails closed.
+{
+  const { mock, auth, store } = await setup('revoke-expired', { accessTtlS: 1 }, { refreshSkewMs: 0 });
+  await consent(auth, 'app-user-a', 'alice');
+  const expiredTok = store.get('app-user-a', 'github').access_token;
+  await new Promise((r) => setTimeout(r, 1200));
+  const direct = await fetch(new URL(`/applications/${clientId}/grant`, mock.base), { method: 'DELETE',
+    headers: { authorization: 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64') },
+    body: JSON.stringify({ access_token: expiredTok }) });
+  check('grant endpoint refuses an expired token (404), so revoke must refresh first', direct.status === 404);
+  let rv;
+  try { rv = await auth.revoke('app-user-a'); } catch (e) { rv = { error: e.message }; }
+  check('revoke with an expired token: refresh, then 204, then row deleted',
+    rv.revoked && rv.refreshed && !store.get('app-user-a', 'github'), rv);
+  mock.close();
+}
+{
+  const { mock, auth, store } = await setup('revoke-fail', { accessTtlS: 1 }, { refreshSkewMs: 0 });
+  await consent(auth, 'app-user-a', 'alice');
+  await new Promise((r) => setTimeout(r, 1200));
+  mock.setGrantStatus(500);
+  const e = await caught(() => auth.revoke('app-user-a'));
+  const row = store.get('app-user-a', 'github');
+  check('grant endpoint 500: revoke throws RevocationPending and keeps the row marked pending',
+    e instanceof RevocationPending && row?.revocation_pending === true, { error: e?.message });
+  check('pending stays set after the refresh done inside revoke', row?.revocation_pending === true && mock.stats.refreshCalls === 1);
+  check('the not-yet-revoked token still works upstream (why deleting the row would fail open)', mock.tokenWorks(row.access_token));
+  const call = await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
+  check('tool calls are blocked while revocation is pending', call instanceof RevocationPending);
+  mock.setGrantStatus(null);
+  const rv = await auth.revoke('app-user-a');
+  check('retry after the outage: 204, row deleted, token dead upstream',
+    rv.revoked && !store.get('app-user-a', 'github') && !mock.tokenWorks(row.access_token), rv);
+  // A fresh consent after a failed revoke is new consent and clears pending.
+  await consent(auth, 'app-user-b', 'bob');
+  mock.setGrantStatus(503);
+  await caught(() => auth.revoke('app-user-b'));
+  await consent(auth, 'app-user-b', 'bob');
+  check('a new consent replaces a pending row', store.get('app-user-b', 'github')?.revocation_pending === false);
   mock.close();
 }
 

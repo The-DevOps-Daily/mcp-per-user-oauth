@@ -24,7 +24,7 @@ const memory = new Map();
 for (let i = 0; i < USERS; i++) {
   const t = { access_token: `ghu_${randomBytes(18).toString('hex')}`, refresh_token: `ghr_${randomBytes(36).toString('hex')}`,
     expires_at: Date.now() + 8 * 3600_000, login: `user${i}` };
-  store.put(`u${i}`, 'github', t);
+  store.putConsent(`u${i}`, 'github', t);
   memory.set(`u${i}`, t.access_token);
 }
 log.write({ meta: true, node: process.version, cpu: cpus()[0]?.model, cores: cpus().length, N, USERS });

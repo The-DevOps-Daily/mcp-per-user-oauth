@@ -14,7 +14,7 @@ const res = await Promise.allSettled(Array.from({ length: 5 }, () =>
 const ok = res.filter((r) => r.status === 'fulfilled');
 log.write({ app_user: A.appUser, attempts: 5, accepted: ok.length,
   errors: res.filter((r) => r.status === 'rejected').map((r) => r.reason.code || r.reason.message) });
-if (ok.length) ts.store.put(A.appUser, 'github', { ...ok[ok.length - 1].value, login: rec.login });
+if (ok.length) ts.store.putRefresh(A.appUser, 'github', { ...ok[ok.length - 1].value, login: rec.login });
 // Does the second token from a duplicate refresh work, or only the last one?
 for (const [i, r] of ok.entries()) {
   const s = (await fetch('https://api.github.com/user', { headers: ts.headers(r.value.access_token) })).status;

@@ -4,15 +4,24 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 export class NeedsAuth extends Error {
-  constructor(userId, url, reason) {
+  constructor(userId, reason) {
     super(`user ${userId} must authorize: ${reason}`);
     this.userId = userId;
-    this.url = url;
     this.reason = reason;
   }
 }
 
+// Tool calls are blocked while a revocation has not been confirmed upstream.
+export class RevocationPending extends Error {
+  constructor(userId, detail) {
+    super(`user ${userId}: revocation pending (${detail})`);
+    this.userId = userId;
+    this.detail = detail;
+  }
+}
+
 const b64url = (b) => b.toString('base64url');
+export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 export class GitHubUserAuth {
   constructor({ store, clientId, clientSecret, redirectUri,
@@ -24,11 +33,13 @@ export class GitHubUserAuth {
     this.counters = { refreshes: 0, refreshFailures: 0 };
   }
 
-  authorizeUrl(userId) {
+  // `binding` is a random value the app also puts in an HttpOnly cookie in
+  // the browser that starts the flow. Only its hash is stored.
+  authorizeUrl(userId, binding) {
     const state = b64url(randomBytes(24));
     const verifier = b64url(randomBytes(32));
     const challenge = b64url(createHash('sha256').update(verifier).digest());
-    this.store.saveState(state, userId, this.provider, verifier);
+    this.store.saveState(state, userId, this.provider, verifier, binding ? sha256(binding) : '');
     const u = new URL('/login/oauth/authorize', this.webBase);
     u.search = new URLSearchParams({ client_id: this.clientId, redirect_uri: this.redirectUri,
       state, code_challenge: challenge, code_challenge_method: 'S256' }).toString();
@@ -57,14 +68,19 @@ export class GitHubUserAuth {
     };
   }
 
-  // Called by the redirect handler. Returns the app user id it bound.
-  async handleCallback({ code, state }) {
+  // Called by the redirect handler with the binding cookie and the user of
+  // the browser's own session. Both must match the state row before the code
+  // is exchanged; otherwise a callback URL from someone else's consent
+  // (login CSRF) would attach their GitHub account to this user.
+  async handleCallback({ code, state }, { binding, sessionUser }) {
     const st = state && this.store.takeState(state);
     if (!st) throw new Error('unknown, reused or expired state');
+    if (!binding || !st.binding_hash || sha256(binding) !== st.binding_hash) throw new Error('state not bound to this browser');
+    if (st.user_id !== sessionUser) throw new Error('state belongs to another user');
     const t = await this.tokenRequest({ code, redirect_uri: this.redirectUri, code_verifier: st.verifier });
     const me = await fetch(new URL('/user', this.apiBase), { headers: this.headers(t.access_token) });
     t.login = (await me.json()).login;
-    this.store.put(st.user_id, this.provider, t);
+    this.store.putConsent(st.user_id, this.provider, t);
     return { userId: st.user_id, login: t.login };
   }
 
@@ -77,14 +93,13 @@ export class GitHubUserAuth {
     this.counters.refreshes++;
     try {
       const t = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: rec.refresh_token });
-      t.login = rec.login;
-      this.store.put(userId, this.provider, t);
+      if (!this.store.putRefresh(userId, this.provider, t)) throw new NeedsAuth(userId, 'revoked during refresh');
       return { ...t };
     } catch (e) {
       this.counters.refreshFailures++;
       if (e.code === 'bad_refresh_token') {
         this.store.delete(userId, this.provider);
-        throw new NeedsAuth(userId, this.authorizeUrl(userId), 'refresh token rejected');
+        throw new NeedsAuth(userId, 'refresh token rejected');
       }
       throw e;
     }
@@ -93,7 +108,8 @@ export class GitHubUserAuth {
   // The tool-call path: read, decrypt, refresh if close to expiry.
   async getAccessToken(userId) {
     const rec = this.store.get(userId, this.provider);
-    if (!rec) throw new NeedsAuth(userId, this.authorizeUrl(userId), 'no token');
+    if (!rec) throw new NeedsAuth(userId, 'no token');
+    if (rec.revocation_pending) throw new RevocationPending(userId, 'not confirmed upstream');
     if (rec.expires_at && rec.expires_at - Date.now() < this.refreshSkewMs) {
       if (!this.singleFlight) return (await this.refresh(userId, rec)).access_token;
       let p = this.inflight.get(userId);
@@ -106,17 +122,41 @@ export class GitHubUserAuth {
     return rec.access_token;
   }
 
+  // Fail closed: block tool calls first, then delete the grant at GitHub.
+  // The row goes away only when GitHub answers 204. Any other outcome keeps
+  // the row, marked pending, so a retry can finish the job.
   async revoke(userId) {
-    const rec = this.store.get(userId, this.provider);
-    if (!rec) return { revoked: false };
-    const r = await fetch(new URL(`/applications/${this.clientId}/grant`, this.apiBase), {
-      method: 'DELETE',
-      headers: { ...this.headers(''), authorization: 'Basic ' +
-        Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64') },
-      body: JSON.stringify({ access_token: rec.access_token }),
-    });
+    if (!this.store.markRevocationPending(userId, this.provider)) return { revoked: false, reason: 'no token' };
+    await this.inflight.get(userId)?.catch(() => {});
+    let rec = this.store.get(userId, this.provider);
+    let refreshed = false;
+    // GitHub only accepts a live token here, so refresh an expired one first.
+    if (rec.expires_at && rec.expires_at - Date.now() < this.refreshSkewMs) {
+      let t;
+      try {
+        t = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: rec.refresh_token });
+      } catch (e) {
+        throw new RevocationPending(userId, `refresh before revoke failed: ${e.code || e.message}`);
+      }
+      this.store.putRefresh(userId, this.provider, t);
+      rec = { ...rec, ...t };
+      refreshed = true;
+    }
+    let status;
+    try {
+      const r = await fetch(new URL(`/applications/${this.clientId}/grant`, this.apiBase), {
+        method: 'DELETE',
+        headers: { ...this.headers(''), authorization: 'Basic ' +
+          Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64') },
+        body: JSON.stringify({ access_token: rec.access_token }),
+      });
+      status = r.status;
+    } catch (e) {
+      throw new RevocationPending(userId, `grant endpoint unreachable: ${e.message}`);
+    }
+    if (status !== 204) throw new RevocationPending(userId, `grant endpoint returned ${status}`);
     this.store.delete(userId, this.provider);
-    return { revoked: r.status === 204, status: r.status };
+    return { revoked: true, status, refreshed };
   }
 }
 
@@ -126,7 +166,7 @@ export async function githubGetRepo(auth, userId, { owner, repo }) {
   const r = await fetch(new URL(`/repos/${owner}/${repo}`, auth.apiBase), { headers: auth.headers(token) });
   if (r.status === 401) {
     auth.store.delete(userId, auth.provider);
-    throw new NeedsAuth(userId, auth.authorizeUrl(userId), 'token rejected by GitHub (401)');
+    throw new NeedsAuth(userId, 'token rejected by GitHub (401)');
   }
   const body = await r.json();
   return { status: r.status, full_name: body.full_name, private: body.private };
