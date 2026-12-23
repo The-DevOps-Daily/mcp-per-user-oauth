@@ -9,6 +9,7 @@ import { startMock } from '../mock/github-mock.mjs';
 import { TokenStore } from '../tokenstore/store.mjs';
 import { loadKeys } from '../tokenstore/crypto.mjs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { GitHubUserAuth, NeedsAuth, RevocationPending, githubGetRepo } from '../tokenstore/github.mjs';
 import { createAuthorizeApp } from '../app/authorize-app.mjs';
 import { stampOf, openRun } from '../lib/runlog.mjs';
@@ -187,6 +188,17 @@ for (const singleFlight of [false, true]) {
   const server = createServer(createAuthorizeApp({ ts: auth, arcade: fakeArcade, users }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
+  const raw = await new Promise((resolve) => {
+    const sock = connect(server.address().port, '127.0.0.1', () => sock.write('GET //[x HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n'));
+    let d = '';
+    sock.setEncoding('utf8');
+    sock.on('data', (c) => { d += c; });
+    sock.on('end', () => resolve(d));
+    sock.on('error', (e) => resolve(String(e)));
+  });
+  const alive = (await fetch(base + '/login?as=a')).status;
+  check('app: unparseable request URL gets the app 400 (not a crash), server stays up',
+    /^HTTP\/1\.1 400/.test(raw) && raw.includes('bad request') && alive === 200, { first_line: raw.split('\r\n')[0], next_status: alive });
   // A browser: its own cookie jar.
   const browser = () => {
     const jar = new Map();
@@ -277,6 +289,7 @@ for (const singleFlight of [false, true]) {
   const { mock, auth, store } = await setup('revoke-fail', { accessTtlS: 1 }, { refreshSkewMs: 0 });
   await consent(auth, 'app-user-a', 'alice');
   await new Promise((r) => setTimeout(r, 1200));
+  mock.setAccessTtl(3600); // the token refreshed inside revoke must outlive the checks
   mock.setGrantStatus(500);
   const e = await caught(() => auth.revoke('app-user-a'));
   const row = store.get('app-user-a', 'github');
@@ -296,6 +309,52 @@ for (const singleFlight of [false, true]) {
   await caught(() => auth.revoke('app-user-b'));
   await consent(auth, 'app-user-b', 'bob');
   check('a new consent replaces a pending row', store.get('app-user-b', 'github')?.revocation_pending === false);
+  mock.close();
+}
+
+// 11. A rejected token deletes the row only if it is the same row version
+// and no revocation is pending.
+{
+  const { mock, auth, store } = await setup('cond-401');
+  await consent(auth, 'app-user-a', 'alice');
+  const orig = auth.getTokenRecord.bind(auth);
+  // 401 while a revoke became pending mid-call.
+  auth.getTokenRecord = async (u) => { const r = await orig(u); store.markRevocationPending(u, 'github'); mock.revokeExternally('alice'); return r; };
+  await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
+  check('401 on a revocation-pending row keeps the row for revoke()', store.get('app-user-a', 'github')?.revocation_pending === true);
+  store.delete('app-user-a', 'github');
+  await consent(auth, 'app-user-a', 'alice');
+  // 401 for an old token after the user re-consented mid-call.
+  auth.getTokenRecord = async (u) => { const r = await orig(u); mock.revokeExternally('alice'); await consent(auth, 'app-user-a', 'alice'); return r; };
+  await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
+  auth.getTokenRecord = orig;
+  let after;
+  try { after = await githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }); } catch (e) { after = { error: e.message }; }
+  check('401 for an old token does not delete the newer row', after.status === 200, after);
+  mock.close();
+}
+{
+  const { mock, auth, store } = await setup('cond-refresh', { accessTtlS: 1 }, { refreshSkewMs: 0 });
+  await consent(auth, 'app-user-a', 'alice');
+  await new Promise((r) => setTimeout(r, 1200));
+  const orig = auth.tokenRequest.bind(auth);
+  // bad_refresh_token while a revoke became pending mid-refresh.
+  auth.tokenRequest = async (p) => { store.markRevocationPending('app-user-a', 'github'); mock.revokeExternally('alice'); return orig(p); };
+  await caught(() => auth.refresh('app-user-a', store.get('app-user-a', 'github')));
+  auth.tokenRequest = orig;
+  check('bad_refresh_token on a revocation-pending row keeps the row', store.get('app-user-a', 'github')?.revocation_pending === true);
+  store.delete('app-user-a', 'github');
+  await consent(auth, 'app-user-a', 'alice');
+  await new Promise((r) => setTimeout(r, 1200));
+  mock.setAccessTtl(3600);
+  // Another replica uses the refresh token first and stores its result.
+  const stale = store.get('app-user-a', 'github');
+  auth.tokenRequest = async (p) => { store.putRefresh('app-user-a', 'github', await orig(p)); return orig(p); };
+  const e = await caught(() => auth.refresh('app-user-a', stale));
+  auth.tokenRequest = orig;
+  const row = store.get('app-user-a', 'github');
+  check('bad_refresh_token after another writer refreshed keeps the newer row',
+    !!row && mock.tokenWorks(row.access_token) && !(e instanceof NeedsAuth), { error: e?.message });
   mock.close();
 }
 

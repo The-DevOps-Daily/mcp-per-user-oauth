@@ -6,6 +6,12 @@ import { stampOf, openRun } from '../lib/runlog.mjs';
 import { createAuthorizeApp } from '../app/authorize-app.mjs';
 
 const cfg = config();
+// The /login step is a local demo login: it must never be reachable off this machine.
+const host = new URL(cfg.redirectBase).hostname;
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) {
+  console.error(`REDIRECT_BASE must be a loopback address (got ${host}); use ssh -L to reach it`);
+  process.exit(1);
+}
 const log = openRun('authflows.jsonl', stampOf(['scripts/10-authorize-server.mjs', 'app/authorize-app.mjs',
   'tokenstore/github.mjs'], {}));
 const handler = createAuthorizeApp({ ts: tokenStoreAuth(cfg), arcade: arcadeClient(), users: cfg.users, log: log.write });

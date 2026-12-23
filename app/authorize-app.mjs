@@ -21,8 +21,11 @@ export function createAuthorizeApp({ ts, arcade, users, log = () => {} }) {
   };
 
   return async function handler(req, res) {
-    const u = new URL(req.url, 'http://local');
+    let path = '?';
     try {
+      let u;
+      try { u = new URL(req.url, 'http://local'); } catch { return send(res, 400, 'bad request'); }
+      path = u.pathname;
       if (u.pathname === '/login') {
         const user = byLetter[u.searchParams.get('as')];
         if (!user) return send(res, 400, 'unknown test user');
@@ -74,7 +77,7 @@ export function createAuthorizeApp({ ts, arcade, users, log = () => {} }) {
       }
       send(res, 404, 'not found');
     } catch (e) {
-      log({ error: e.message, path: u.pathname });
+      log({ error: e.message, path });
       send(res, 400, e.message);
     }
   };

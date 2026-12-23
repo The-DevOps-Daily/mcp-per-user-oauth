@@ -106,6 +106,7 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
     const base = `http://127.0.0.1:${server.address().port}`;
     resolve({ base, stats, close: () => server.close(),
       setGrantStatus: (code) => { grantStatus = code; },
+      setAccessTtl: (sec) => { accessTtlS = sec; }, // for tokens issued from now on
       tokenWorks: (token) => { const a = access.get(token); return !!a && a.exp >= Date.now(); },
       revokeExternally: (login) => { // the user clicks "Revoke" in GitHub settings
         for (const m of [access, refresh]) for (const [k, v] of m) if (v.login === login) m.delete(k);

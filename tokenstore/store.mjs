@@ -30,6 +30,10 @@ export class TokenStore {
     // row and never clears a pending revocation.
     this.qRefresh = this.db.prepare(`UPDATE tokens SET kid=?, iv=?, ct=?, tag=?, expires_at=?,
       refresh_expires_at=?, updated_at=? WHERE user_id=? AND provider=?`);
+    // Drops a rejected token only if nobody changed the row since it was read
+    // (same ciphertext) and no revocation is pending.
+    this.qDelIf = this.db.prepare(`DELETE FROM tokens WHERE user_id=? AND provider=?
+      AND revocation_pending=0 AND ct=?`);
     this.qPending = this.db.prepare('UPDATE tokens SET revocation_pending=1 WHERE user_id=? AND provider=?');
     this.qDel = this.db.prepare('DELETE FROM tokens WHERE user_id = ? AND provider = ?');
     this.qState = this.db.prepare('INSERT INTO oauth_states VALUES (?,?,?,?,?,?)');
@@ -67,7 +71,11 @@ export class TokenStore {
     if (!row) return null;
     const secret = JSON.parse(open(this.keyring, row, this.aad(userId, provider)));
     return { ...secret, expires_at: row.expires_at, refresh_expires_at: row.refresh_expires_at,
-      login: row.login, scopes: row.scopes, kid: row.kid, revocation_pending: row.revocation_pending === 1 };
+      login: row.login, scopes: row.scopes, kid: row.kid, version: row.ct, revocation_pending: row.revocation_pending === 1 };
+  }
+
+  deleteIfUnchanged(userId, provider, version) {
+    return this.qDelIf.run(userId, provider, version).changes === 1;
   }
 
   delete(userId, provider) {

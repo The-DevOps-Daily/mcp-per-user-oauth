@@ -94,32 +94,41 @@ export class GitHubUserAuth {
     try {
       const t = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: rec.refresh_token });
       if (!this.store.putRefresh(userId, this.provider, t)) throw new NeedsAuth(userId, 'revoked during refresh');
-      return { ...t };
+      return this.store.get(userId, this.provider);
     } catch (e) {
       this.counters.refreshFailures++;
       if (e.code === 'bad_refresh_token') {
-        this.store.delete(userId, this.provider);
-        throw new NeedsAuth(userId, 'refresh token rejected');
+        // Another writer may have refreshed or re-consented, or a revoke may
+        // be pending: then the row is not ours to delete.
+        if (this.store.deleteIfUnchanged(userId, this.provider, rec.version)) {
+          throw new NeedsAuth(userId, 'refresh token rejected');
+        }
+        throw new Error(`user ${userId}: token changed while refreshing, retry`);
       }
       throw e;
     }
   }
 
-  // The tool-call path: read, decrypt, refresh if close to expiry.
   async getAccessToken(userId) {
+    return (await this.getTokenRecord(userId)).access_token;
+  }
+
+  // The tool-call path: read, decrypt, refresh if close to expiry. Returns the
+  // token with the row version it came from.
+  async getTokenRecord(userId) {
     const rec = this.store.get(userId, this.provider);
     if (!rec) throw new NeedsAuth(userId, 'no token');
     if (rec.revocation_pending) throw new RevocationPending(userId, 'not confirmed upstream');
     if (rec.expires_at && rec.expires_at - Date.now() < this.refreshSkewMs) {
-      if (!this.singleFlight) return (await this.refresh(userId, rec)).access_token;
+      if (!this.singleFlight) return this.refresh(userId, rec);
       let p = this.inflight.get(userId);
       if (!p) {
         p = this.refresh(userId, rec).finally(() => this.inflight.delete(userId));
         this.inflight.set(userId, p);
       }
-      return (await p).access_token;
+      return p;
     }
-    return rec.access_token;
+    return rec;
   }
 
   // Fail closed: block tool calls first, then delete the grant at GitHub.
@@ -162,11 +171,13 @@ export class GitHubUserAuth {
 
 // One tool, called with whatever token the store returns for this user.
 export async function githubGetRepo(auth, userId, { owner, repo }) {
-  const token = await auth.getAccessToken(userId);
-  const r = await fetch(new URL(`/repos/${owner}/${repo}`, auth.apiBase), { headers: auth.headers(token) });
+  const rec = await auth.getTokenRecord(userId);
+  const r = await fetch(new URL(`/repos/${owner}/${repo}`, auth.apiBase), { headers: auth.headers(rec.access_token) });
   if (r.status === 401) {
-    auth.store.delete(userId, auth.provider);
-    throw new NeedsAuth(userId, 'token rejected by GitHub (401)');
+    if (auth.store.deleteIfUnchanged(userId, auth.provider, rec.version)) {
+      throw new NeedsAuth(userId, 'token rejected by GitHub (401)');
+    }
+    throw new Error(`user ${userId}: rejected token was already replaced or is being revoked`);
   }
   const body = await r.json();
   return { status: r.status, full_name: body.full_name, private: body.private };
