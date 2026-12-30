@@ -21,8 +21,10 @@ authorization code + PKCE flow. Tokens are stored per user, encrypted.
 `scripts/test-mcp.mjs` builds that server six times: once without known
 mistakes (`right`) and once per mistake. Each broken variant must open exactly
 the attack its mistake allows and nothing else; the right one must refuse all
-five and pass the positive checks. "Open" means an agent read another user's
-private repository.
+five and pass the positive checks. "Open" means the tool returned a private
+repository to someone who should not reach it: another user's agent, or (for
+`no-audience`) another server replaying a user's token. The mock returns only
+a repository's name and visibility.
 
 | Variant | The mistake |
 |---|---|

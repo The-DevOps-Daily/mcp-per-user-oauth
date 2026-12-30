@@ -40,7 +40,7 @@ if (has('mcp.jsonl')) {
   const m = r.find((x) => x.matrix).matrix;
   const attacks = Object.keys(Object.values(m)[0]);
   out.push(`## MCP server: attacks per variant, stamp ${r[0].stamp}`, '',
-    `${checks.filter((x) => x.pass).length} of ${checks.length} checks pass. "open" means the attack read another user's private repo.`, '',
+    `${checks.filter((x) => x.pass).length} of ${checks.length} checks pass. "open" means the tool returned a private repo to someone who should not reach it (another user, or another server replaying a token).`, '',
     `| Variant | ${attacks.join(' | ')} |`, `|---|${attacks.map(() => '---').join('|')}|`);
   for (const [v, row] of Object.entries(m)) out.push(`| ${v} | ${attacks.map((a) => (row[a] ? 'open' : 'refused')).join(' | ')} |`);
   out.push('', '| Variant | Check | Pass | Detail |', '|---|---|---|---|');

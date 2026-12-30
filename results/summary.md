@@ -58,7 +58,7 @@
 
 ## MCP server: attacks per variant, stamp 5e9e72537fd41880
 
-90 of 90 checks pass. "open" means the attack read another user's private repo.
+90 of 90 checks pass. "open" means the tool returned a private repo to someone who should not reach it (another user, or another server replaying a token).
 
 | Variant | elicitation-link-phishing | token-shared-across-users | identity-from-argument | session-id-reuse | token-for-another-server |
 |---|---|---|---|---|---|
