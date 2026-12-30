@@ -2,16 +2,20 @@
   "name": "mcp-per-user-oauth",
   "version": "1.0.0",
   "private": true,
-  "description": "Per-user GitHub OAuth for agent tool calls: Arcade vs a hand-rolled encrypted token store, measured.",
+  "description": "Per-user GitHub OAuth behind an MCP server: URL elicitation, an encrypted token store, and the five mistakes that leak one user's access to another.",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test:offline": "node scripts/test-offline.mjs",
+    "test:mcp": "node scripts/test-mcp.mjs",
     "bench:store": "node scripts/bench-store-overhead.mjs",
     "summarize": "node scripts/summarize.mjs"
   },
   "license": "MIT",
   "dependencies": {
-    "@arcadeai/arcadejs": "2.4.2"
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
   }
 }

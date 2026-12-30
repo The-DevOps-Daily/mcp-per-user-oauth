@@ -3,13 +3,15 @@
 //   /login?as=a|b                demo login: the server picks the test user
 //   /ts/start, /callback         hand-rolled flow, bound to this browser
 //   /arcade/start, /arcade/verify  Arcade flow + custom user verifier
+//   /connect?eid=                the URL an MCP URL elicitation points at
 // Identity always comes from a server-side session, never from the request.
+// `checkUser: false` builds the broken consent app for the break run.
 import { randomBytes } from 'node:crypto';
 
 const COOKIE = 'HttpOnly; SameSite=Lax; Path=/';
 const rand = () => randomBytes(32).toString('hex');
 
-export function createAuthorizeApp({ ts, arcade, users, log = () => {} }) {
+export function createAuthorizeApp({ ts, arcade, users, elicitations, checkUser = true, log = () => {} }) {
   const sessions = new Map(); // sid -> { user, arcadeAuthId?, started: {} }
   const byLetter = { a: users[0].appUser, b: users[1].appUser };
 
@@ -39,14 +41,33 @@ export function createAuthorizeApp({ ts, arcade, users, log = () => {} }) {
 
       if (u.pathname === '/ts/start') {
         const binding = rand();
+        session.flowKey = undefined;
         session.started.ts = Date.now();
         res.writeHead(302, { location: ts.authorizeUrl(session.user, binding),
           'set-cookie': `oauth_bind=${binding}; ${COOKIE}` });
         return res.end();
       }
+      if (u.pathname === '/connect' && elicitations) {
+        // The elicitation was made for the MCP user in its `sub`. Only that
+        // same user, signed in here, may finish it (MCP spec: phishing).
+        const rec = elicitations.peek(u.searchParams.get('eid'));
+        if (checkUser && rec && rec.sub !== session.user) {
+          log({ path: 'connect', event: 'other-user', app_user: session.user });
+          return send(res, 403, 'this link was created for another user');
+        }
+        const taken = elicitations.take(u.searchParams.get('eid'));
+        if (!taken) return send(res, 410, 'unknown, used or expired link');
+        const binding = rand();
+        session.flowKey = taken.key;
+        session.started.ts = Date.now();
+        res.writeHead(302, { location: ts.authorizeUrl(taken.key, binding),
+          'set-cookie': `oauth_bind=${binding}; ${COOKIE}` });
+        return res.end();
+      }
       if (u.pathname === '/callback') {
         const r = await ts.handleCallback(Object.fromEntries(u.searchParams),
-          { binding: cookie(req, 'oauth_bind'), sessionUser: session.user });
+          { binding: cookie(req, 'oauth_bind'), sessionUser: session.flowKey ?? session.user, trustState: !checkUser });
+        session.flowKey = undefined;
         log({ path: 'tokenstore', app_user: r.userId, login: r.login, ms_from_start: Date.now() - session.started.ts });
         return send(res, 200, `token store: ${r.userId} is now GitHub user ${r.login}`,
           { 'set-cookie': `oauth_bind=; Max-Age=0; ${COOKIE}` });

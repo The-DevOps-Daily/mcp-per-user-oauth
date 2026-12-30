@@ -72,11 +72,12 @@ export class GitHubUserAuth {
   // the browser's own session. Both must match the state row before the code
   // is exchanged; otherwise a callback URL from someone else's consent
   // (login CSRF) would attach their GitHub account to this user.
-  async handleCallback({ code, state }, { binding, sessionUser }) {
+  // `trustState` skips the user check; only the break run sets it.
+  async handleCallback({ code, state }, { binding, sessionUser, trustState = false }) {
     const st = state && this.store.takeState(state);
     if (!st) throw new Error('unknown, reused or expired state');
     if (!binding || !st.binding_hash || sha256(binding) !== st.binding_hash) throw new Error('state not bound to this browser');
-    if (st.user_id !== sessionUser) throw new Error('state belongs to another user');
+    if (!trustState && st.user_id !== sessionUser) throw new Error('state belongs to another user');
     const t = await this.tokenRequest({ code, redirect_uri: this.redirectUri, code_verifier: st.verifier });
     const me = await fetch(new URL('/user', this.apiBase), { headers: this.headers(t.access_token) });
     t.login = (await me.json()).login;

@@ -1,6 +1,4 @@
 // Reads every results/*.jsonl that exists and writes results/summary.md.
-// Overhead is the median of per-round paired differences (same round, same
-// user) against the direct call, not a difference of two medians.
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRun } from '../lib/runlog.mjs';
@@ -35,36 +33,22 @@ if (has('store-overhead.jsonl')) {
   out.push('');
 }
 
-if (has('bench.jsonl')) {
-  const r = readRun('bench.jsonl');
-  const meta = r.find((x) => x.meta);
-  const calls = r.filter((x) => x.path && !x.warmup);
-  out.push(`## Tool call latency from ${meta.host_label}, ${meta.N} rounds, stamp ${r[0].stamp}`, '',
-    '| Path | ok | failed | rate-limited | median ms (95% CI) | p95 ms (95% CI) | paired overhead vs direct, median ms (95% CI) |',
-    '|---|---|---|---|---|---|---|');
-  const byKey = new Map(calls.filter((x) => x.ok).map((x) => [`${x.path}|${x.app_user}|${x.round}`, x.ms]));
-  const chart = [];
-  for (const p of ['direct', 'tokenstore', 'arcade']) {
-    const c = calls.filter((x) => x.path === p);
-    const ok = c.filter((x) => x.ok).map((x) => x.ms);
-    const diffs = c.filter((x) => x.ok && byKey.has(`direct|${x.app_user}|${x.round}`))
-      .map((x) => x.ms - byKey.get(`direct|${x.app_user}|${x.round}`));
-    out.push(`| ${p} | ${ok.length} | ${c.filter((x) => !x.ok && !x.limited).length} | ${c.filter((x) => x.limited).length} | ` +
-      `${f1(median(ok))} (${ci(ok, median)}) | ${f1(p95(ok))} (${ci(ok, p95)}) | ` +
-      `${p === 'direct' ? '0' : `${f1(median(diffs))} (${ci(diffs, median)})`} |`);
-    chart.push({ name: p, samples: ok.map((v) => Math.round(v)), median: Math.round(median(ok)) });
-    if (p === 'arcade') {
-      const s = c.filter((x) => x.ok && x.server_ms != null).map((x) => x.server_ms);
-      if (s.length) out.push('', `Arcade-reported execution duration: median ${f1(median(s))} (unit as returned by the API).`);
-    }
+if (has('mcp.jsonl')) {
+  const r = readRun('mcp.jsonl');
+  const checks = r.filter((x) => x.check);
+  const m = r.find((x) => x.matrix).matrix;
+  const attacks = Object.keys(Object.values(m)[0]);
+  out.push(`## MCP server: attacks per variant, stamp ${r[0].stamp}`, '',
+    `${checks.filter((x) => x.pass).length} of ${checks.length} checks pass. "open" means the attack read another user's private repo.`, '',
+    `| Variant | ${attacks.join(' | ')} |`, `|---|${attacks.map(() => '---').join('|')}|`);
+  for (const [v, row] of Object.entries(m)) out.push(`| ${v} | ${attacks.map((a) => (row[a] ? 'open' : 'refused')).join(' | ')} |`);
+  out.push('', '| Variant | Check | Pass | Detail |', '|---|---|---|---|');
+  for (const x of checks) {
+    const { stamp, ts, variant, check, pass, ...d } = x;
+    out.push(`| ${variant} | ${check} | ${pass ? 'yes' : 'NO'} | ${Object.keys(d).length ? '`' + JSON.stringify(d) + '`' : ''} |`);
   }
-  writeFileSync(join(R, 'bench-chart.json'), JSON.stringify({ type: 'dots', unit: 'ms', series: chart }, null, 2));
-  out.push('', 'Failures:', '', ...[...new Set(calls.filter((x) => !x.ok).map((x) => `- ${x.path}: ${x.status} ${x.error ?? ''}`))], '');
+  out.push('');
 }
 
-for (const f of ['authflows.jsonl', 'revoke.jsonl', 'expiry.jsonl', 'refresh-race.jsonl']) {
-  if (!has(f)) continue;
-  out.push(`## ${f}`, '', '```json', ...readRun(f).map((x) => JSON.stringify(x)), '```', '');
-}
 writeFileSync(join(R, 'summary.md'), out.join('\n'));
 console.log(out.join('\n'));

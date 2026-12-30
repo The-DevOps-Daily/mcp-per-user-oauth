@@ -1,49 +1,61 @@
-# Per-user OAuth for agent tool calls: Arcade vs a token store
+# Per-user OAuth for MCP tool calls
 
 ```bash
 npm ci
-npm run test:offline        # token store + consent app vs a mock GitHub: 41 checks, no network
-npm run bench:store         # what the store adds per call (SQLite read + AES-GCM decrypt)
-npm run summarize           # writes results/summary.md
+npm run test:mcp        # MCP server + consent app + token store vs a mock GitHub: 6 variants, 5 attacks each
+npm run test:offline    # the token store and consent app on their own: refresh, revoke, login CSRF
+npm run bench:store     # what the store adds per tool call (SQLite read + AES-GCM decrypt)
+npm run summarize       # writes results/summary.md
 ```
 
-An agent calls GitHub tools for two different users. This repo builds the
-per-user auth twice and measures both:
+Node 24 or newer. Everything runs on loopback against `mock/github-mock.mjs`;
+no network, no accounts, no secrets.
 
-- **Token store** (`tokenstore/`): GitHub App user tokens via authorization
-  code + PKCE, with the state bound to the starting browser (login CSRF),
-  AES-256-GCM encrypted in SQLite with the user id as AAD, refresh with
-  rotating single-use refresh tokens, and fail-closed revocation (the row is
-  deleted only after GitHub confirms with 204; until then tool calls are
-  blocked).
-- **Consent app** (`app/authorize-app.mjs`): the user always comes from a
-  server-side session, never from the request; each Arcade flow is bound to
-  the session that started it.
-- **Arcade** (`scripts/10-authorize-server.mjs`, `scripts/20-bench.mjs`): the
-  Arcade SDK (`@arcadeai/arcadejs`) on the free plan, `auth.start` per user, a
-  custom user verifier route, and `tools.execute` with Arcade's GitHub tools.
+An MCP server exposes one tool, `github_get_repo`, that must run with the
+calling user's own GitHub access. When the user has not connected GitHub, the
+tool call fails with a URL mode elicitation (error `-32042`, MCP 2025-11-25)
+pointing at the server's own `/connect` page. That page checks that the
+signed-in user is the user the link was made for, then starts a GitHub
+authorization code + PKCE flow. Tokens are stored per user, encrypted.
 
-## Scripts
+`scripts/test-mcp.mjs` builds that server six times: once without known
+mistakes (`right`) and once per mistake. Each broken variant must open exactly
+the attack its mistake allows and nothing else; the right one must refuse all
+five and pass the positive checks. "Open" means an agent read another user's
+private repository.
 
-| Script | Needs | What it does |
-|---|---|---|
-| `test-offline.mjs` | nothing | Two users, AAD row swap, state replay, PKCE, expiry refresh, refresh race with and without single-flight, two replicas, revoke one user, external revoke, login CSRF, session and Arcade verifier binding, revoke with an expired token, revoke during a grant endpoint outage, conditional deletes on 401 and bad_refresh_token, malformed request URL |
-| `bench-store-overhead.mjs` | nothing | 5,000 token lookups from a 1,000-user store vs an in-memory map |
-| `00-create-github-apps.mjs` | org owner in a browser | Creates the two throwaway GitHub Apps with the manifest flow; writes credentials to the env file |
-| `10-authorize-server.mjs` | test accounts in a browser | Runs the consent app: `/login?as=a`, then `/ts/start` and `/arcade/start`, one browser profile per test user |
-| `20-bench.mjs` | both paths authorized | Identity check, then 100 interleaved rounds of "get repository" per user and path (210 Arcade calls) |
-| `30-revoke.mjs` | after the bench | Revokes user A on both paths; checks A, B and A's old token upstream |
-| `31-expiry.mjs` | 8 h after consent | First call after the 8-hour GitHub token expiry, per path |
-| `32-refresh-race.mjs` | user A authorized | Sends one refresh token 5 times at once to real GitHub |
-| `summarize.mjs` | any results | Medians, p95, bootstrap CIs, paired overhead vs the direct call |
+| Variant | The mistake |
+|---|---|
+| `right` | none known |
+| `naive-arg` | the tool takes the user from a tool argument |
+| `shared-token` | GitHub tokens keyed by the MCP client app instead of the user |
+| `no-audience` | accepts MCP tokens issued for another resource |
+| `session-user` | trusts whoever opened the MCP session, not the token on each request |
+| `no-connect-check` | `/connect` and the OAuth callback skip the same-user check (link phishing, COAT) |
 
-`/login` in the consent app is a local demo login with no password: the
-server binds to 127.0.0.1 only and refuses a non-loopback `REDIRECT_BASE`.
+## Files
 
-Secrets live in an env file outside the repo (`.env.example` lists them),
-never in argv. Every results file is stamped with a hash of the code that
-wrote it; the summarizer refuses mixed stamps.
+| Path | What it is |
+|---|---|
+| `mcp/server.mjs` | Streamable HTTP MCP server, bearer check with audience, session-to-user binding, the tool and the elicitation |
+| `mcp/tokens.mjs` | stand-in for the MCP authorization server: short-lived HMAC tokens with `sub`, `aud`, `client_id` |
+| `app/authorize-app.mjs` | consent web app: `/connect`, the GitHub callback, and an Arcade-style custom user verifier route |
+| `tokenstore/` | GitHub App user tokens: PKCE, state bound to the browser and user, AES-256-GCM with the user id as AAD, single-flight refresh, fail-closed revoke |
+| `mock/github-mock.mjs` | mock GitHub: authorize, token, refresh with single-use refresh tokens, grant revocation, `/user`, `/repos` |
+
+The Arcade route in the consent app (`/arcade/start`, `/arcade/verify`) is
+checked against a stub of the Arcade SDK calls (`auth.start`,
+`auth.confirmUser`, `auth.waitForCompletion`), not against a live Arcade
+account.
+
+`/login` in the consent app is a demo login with no password, for the tests.
+Every server here binds to 127.0.0.1. Do not deploy any of it as is.
+
+Every results file is stamped with a hash of the code that wrote it; the
+summarizer refuses mixed stamps.
 
 ## Results
 
-See `results/summary.md`.
+See [`results/summary.md`](results/summary.md).
+
+MIT licensed.

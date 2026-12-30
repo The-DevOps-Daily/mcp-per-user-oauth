@@ -12,7 +12,7 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
   const access = new Map();
   const refresh = new Map();
   const tok = (p) => `${p}_${randomBytes(18).toString('hex')}`;
-  const stats = { tokenCalls: 0, refreshCalls: 0, badRefresh: 0, apiCalls: 0, api401: 0, grantCalls: 0 };
+  const stats = { tokenCalls: 0, refreshCalls: 0, badRefresh: 0, apiCalls: 0, api401: 0, grantCalls: 0, bearers: new Set() };
   let grantStatus = null; // set to force an error status from the grant endpoint
 
   function issue(login) {
@@ -86,7 +86,9 @@ export function startMock({ clientId, clientSecret, accessTtlS = 28800, refreshT
 
     // API: everything else needs a live access token.
     stats.apiCalls++;
-    const a = access.get((req.headers.authorization || '').replace('Bearer ', ''));
+    const bearer = (req.headers.authorization || '').replace('Bearer ', '');
+    stats.bearers?.add(bearer);
+    const a = access.get(bearer);
     if (!a || a.exp < Date.now()) {
       stats.api401++;
       return json(res, 401, { message: 'Bad credentials' });
