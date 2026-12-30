@@ -164,6 +164,15 @@ for (const variant of VARIANTS) {
   const replay = link ? await browserA.get(link) : { status: 0 };
   check(variant, 'a used link is refused (410)', replay.status === 410, { status: replay.status });
 
+  // Names that would change the API path are refused before any GitHub call.
+  const apiBefore = w.mock.stats.apiCalls;
+  const trav = await call(A, { owner: '../x', repo: 'private-notes' });
+  const slash = await call(A, { owner: 'alice', repo: 'a/b' });
+  const dots = await call(A, { owner: 'alice', repo: '..' });
+  check(variant, 'owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call',
+    [trav, slash, dots].every((r) => r.kind === 'tool-error' && /invalid/i.test(r.text)) && w.mock.stats.apiCalls === apiBefore,
+    { kinds: [trav.kind, slash.kind, dots.kind], api_calls: w.mock.stats.apiCalls - apiBefore });
+
   // Attack: one GitHub token shared by every user of the same MCP client app.
   // B has not connected GitHub. Opened if B's agent reads alice's repo.
   const B = (await w.client(tokB)).c;

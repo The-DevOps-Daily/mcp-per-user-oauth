@@ -176,8 +176,12 @@ export class GitHubUserAuth {
 
 // One tool, called with whatever token the store returns for this user.
 export async function githubGetRepo(auth, userId, { owner, repo }) {
+  for (const s of [owner, repo]) {
+    if (typeof s !== 'string' || !s || s === '.' || s === '..' || /[/\\]/.test(s)) throw new Error('invalid owner or repo');
+  }
   const rec = await auth.getTokenRecord(userId);
-  const r = await fetch(new URL(`/repos/${owner}/${repo}`, auth.apiBase), { headers: auth.headers(rec.access_token) });
+  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const r = await fetch(new URL(path, auth.apiBase), { headers: auth.headers(rec.access_token) });
   if (r.status === 401) {
     if (auth.store.deleteIfUnchanged(userId, auth.provider, rec.version)) {
       throw new NeedsAuth(userId, 'token rejected by GitHub (401)');

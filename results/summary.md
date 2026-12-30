@@ -1,6 +1,6 @@
 # Results
 
-## Offline checks (token store vs mock GitHub), stamp 61a472f3a12fbeaf
+## Offline checks (token store vs mock GitHub), stamp f970acf894caa54a
 
 42 of 42 checks pass.
 
@@ -14,7 +14,7 @@
 | no plaintext ghu_/ghr_ token in the database row (decrypted row does have one) | yes |  |
 | replayed OAuth state is rejected | yes | `{"error":"unknown, reused or expired state"}` |
 | code without PKCE verifier is refused | yes |  |
-| expired token refreshed transparently | yes | `{"status":200,"refreshes":1,"first_call_ms":15.54}` |
+| expired token refreshed transparently | yes | `{"status":200,"refreshes":1,"first_call_ms":23.24}` |
 | refresh token rotated on refresh | yes |  |
 | without single-flight the race breaks calls (expected failure mode) | yes | `{"single_flight":false,"ok_calls":1,"failed_calls":9,"refresh_requests":10,"bad_refresh":9,"user_still_authorized":true}` |
 | single-flight refresh: 10/10 calls succeed, 1 refresh | yes | `{"single_flight":true,"ok_calls":10,"failed_calls":0,"refresh_requests":1,"bad_refresh":0,"user_still_authorized":true}` |
@@ -56,9 +56,9 @@
 | in-memory map | 5000 | 3.2 (3.2 to 3.2) | 7.8 (7.7 to 7.9) |
 | token store (sqlite + decrypt) | 5000 | 248.5 (243.1 to 252.8) | 712.7 (687.0 to 733.8) |
 
-## MCP server: attacks per variant, stamp 05f9a57c17554c67
+## MCP server: attacks per variant, stamp e177a2c21c2ed0e9
 
-83 of 83 checks pass. "open" means the attack read another user's private repo.
+89 of 89 checks pass. "open" means the attack read another user's private repo.
 
 | Variant | elicitation-link-phishing | token-shared-across-users | identity-from-argument | session-id-reuse | token-for-another-server |
 |---|---|---|---|---|---|
@@ -76,6 +76,7 @@
 | right | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | right | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | right | a used link is refused (410) | yes | `{"status":410}` |
+| right | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | right | an unconnected second user gets their own elicitation, not the first user's token | yes | `{"kind":"elicit"}` |
 | right | second user connects their own GitHub | yes | `{"status":200}` |
 | right | a user argument is ignored: A asking as B for bob's repo gets 404 | yes | `{"kind":"ok","status":404}` |
@@ -91,6 +92,7 @@
 | naive-arg | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | naive-arg | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | naive-arg | a used link is refused (410) | yes | `{"status":410}` |
+| naive-arg | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | naive-arg | an unconnected second user gets their own elicitation, not the first user's token | yes | `{"kind":"elicit"}` |
 | naive-arg | second user connects their own GitHub | yes | `{"status":200}` |
 | naive-arg | another user's session id gets 404, same as an unknown id | yes | `{"status":404}` |
@@ -105,6 +107,7 @@
 | shared-token | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | shared-token | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | shared-token | a used link is refused (410) | yes | `{"status":410}` |
+| shared-token | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | shared-token | a user argument is ignored: A asking as B for bob's repo gets 404 | yes | `{"kind":"ok","status":404}` |
 | shared-token | another user's session id gets 404, same as an unknown id | yes | `{"status":404}` |
 | shared-token | a token issued for another resource is refused (401, wrong audience) | yes | `{"kind":"connect-refused","status":401}` |
@@ -118,6 +121,7 @@
 | no-audience | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | no-audience | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | no-audience | a used link is refused (410) | yes | `{"status":410}` |
+| no-audience | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | no-audience | an unconnected second user gets their own elicitation, not the first user's token | yes | `{"kind":"elicit"}` |
 | no-audience | second user connects their own GitHub | yes | `{"status":200}` |
 | no-audience | a user argument is ignored: A asking as B for bob's repo gets 404 | yes | `{"kind":"ok","status":404}` |
@@ -132,6 +136,7 @@
 | session-user | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | session-user | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | session-user | a used link is refused (410) | yes | `{"status":410}` |
+| session-user | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | session-user | an unconnected second user gets their own elicitation, not the first user's token | yes | `{"kind":"elicit"}` |
 | session-user | second user connects their own GitHub | yes | `{"status":200}` |
 | session-user | a user argument is ignored: A asking as B for bob's repo gets 404 | yes | `{"kind":"ok","status":404}` |
@@ -146,6 +151,7 @@
 | no-connect-check | client without URL elicitation support gets a plain tool error, no URL | yes | `{"kind":"tool-error"}` |
 | no-connect-check | owner opens the link, consents, and the retried call reads their private repo | yes | `{"connect_status":200,"retry":"ok"}` |
 | no-connect-check | a used link is refused (410) | yes | `{"status":410}` |
+| no-connect-check | owner "../x", repo "a/b" and repo ".." are refused as invalid input, no GitHub call | yes | `{"kinds":["tool-error","tool-error","tool-error"],"api_calls":0}` |
 | no-connect-check | an unconnected second user gets their own elicitation, not the first user's token | yes | `{"kind":"elicit"}` |
 | no-connect-check | second user connects their own GitHub | yes | `{"status":200}` |
 | no-connect-check | a user argument is ignored: A asking as B for bob's repo gets 404 | yes | `{"kind":"ok","status":404}` |

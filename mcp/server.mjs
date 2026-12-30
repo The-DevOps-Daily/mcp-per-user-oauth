@@ -51,7 +51,11 @@ export function startMcpServer({ auth, issuer, elicitations, consentBase, varian
 
   function buildServer(session) {
     const server = new McpServer({ name: 'per-user-github', version: '1.0.0' });
-    const input = { owner: z.string().max(100), repo: z.string().max(100) };
+    // GitHub's own name rules. Both end up in an API path, so nothing else gets through.
+    const input = {
+      owner: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/),
+      repo: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).refine((s) => s !== '.' && s !== '..', 'invalid repo name'),
+    };
     if (variant === 'naive-arg') input.user = z.string().optional().describe('act as this user');
     server.registerTool('github_get_repo', {
       description: 'Read a GitHub repository with the calling user\'s own GitHub access.',
