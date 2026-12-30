@@ -23,8 +23,7 @@ import { stampOf, openRun } from '../lib/runlog.mjs';
 const CODE = ['scripts/test-mcp.mjs', 'mcp/server.mjs', 'mcp/tokens.mjs', 'mock/github-mock.mjs',
   'tokenstore/store.mjs', 'tokenstore/crypto.mjs', 'tokenstore/github.mjs', 'app/authorize-app.mjs'];
 const stamp = stampOf(CODE, { v: 1 });
-rmSync(join(import.meta.dirname, '..', 'results', 'mcp.jsonl'), { force: true });
-const log = openRun('mcp.jsonl', stamp);
+const log = openRun('mcp.jsonl', stamp, { replace: true });
 const dir = mkdtempSync(join(tmpdir(), 'mcp-oauth-'));
 
 // Which attack each variant's mistake should open. Everything else stays shut.
@@ -38,6 +37,9 @@ const EXPECTED = {
 };
 const ATTACKS = ['elicitation-link-phishing', 'token-shared-across-users', 'identity-from-argument',
   'session-id-reuse', 'token-for-another-server'];
+
+const same = (x, y) => x.length === y.length && new Set(x).size === x.length && x.every((v) => y.includes(v));
+if (!same(VARIANTS, Object.keys(EXPECTED))) throw new Error('variant list and expectations differ');
 
 let failures = 0;
 function check(variant, name, ok, detail = {}) {
@@ -257,7 +259,10 @@ for (const variant of VARIANTS) {
   await w.close();
 }
 
+const complete = same(Object.keys(matrix), VARIANTS) && Object.values(matrix).every((row) => same(Object.keys(row), ATTACKS));
+check('all', 'every variant ran every attack', complete);
 log.write({ matrix });
+log.write({ done: true, failures });
 log.close();
 rmSync(dir, { recursive: true, force: true });
 console.table(matrix);

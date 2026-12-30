@@ -17,8 +17,7 @@ import { stampOf, openRun } from '../lib/runlog.mjs';
 const CODE = ['scripts/test-offline.mjs', 'mock/github-mock.mjs', 'tokenstore/store.mjs',
   'tokenstore/crypto.mjs', 'tokenstore/github.mjs', 'app/authorize-app.mjs'];
 const stamp = stampOf(CODE, { v: 1 });
-rmSync(join(import.meta.dirname, '..', 'results', 'offline.jsonl'), { force: true });
-const log = openRun('offline.jsonl', stamp);
+const log = openRun('offline.jsonl', stamp, { replace: true });
 const dir = mkdtempSync(join(tmpdir(), 'tokstore-'));
 const clientId = 'Iv1.mock';
 const clientSecret = 'mock-secret';
@@ -59,6 +58,10 @@ const caught = async (fn) => {
   try { await fn(); return null; } catch (e) { return e; }
 };
 const expectNeedsAuth = caught;
+// Failures a refresh race is expected to produce; anything else is a bug.
+const RACE_ERRORS = /token changed while refreshing|refresh token rejected|rejected token was already replaced/;
+const unexpectedFailures = (settled) => settled.filter((x) => x.status === 'rejected' &&
+  !(x.reason instanceof NeedsAuth || RACE_ERRORS.test(x.reason?.message))).map((x) => x.reason?.message ?? String(x.reason));
 
 // 1. Two users, each sees only their own private repo.
 {
@@ -70,7 +73,7 @@ const expectNeedsAuth = caught;
   const bOwn = await githubGetRepo(auth, 'app-user-b', { owner: 'bob', repo: 'private-notes' });
   check('user A reads own private repo', aOwn.status === 200 && aOwn.private === true, { status: aOwn.status });
   check('user A cannot see user B private repo (404)', aOther.status === 404, { status: aOther.status });
-  check('user B reads own private repo', bOwn.status === 200, { status: bOwn.status });
+  check('user B reads own private repo', bOwn.status === 200 && bOwn.private === true && bOwn.full_name === 'bob/private-notes', { status: bOwn.status });
   check('stored login matches consenting GitHub user',
     store.get('app-user-a', 'github').login === 'alice' && store.get('app-user-b', 'github').login === 'bob');
 
@@ -128,9 +131,11 @@ for (const singleFlight of [false, true]) {
   const ok = settled.filter((s) => s.status === 'fulfilled' && s.value.status === 200).length;
   const stillAuthed = !!store.get('app-user-a', 'github');
   const detail = { single_flight: singleFlight, ok_calls: ok, failed_calls: 10 - ok,
-    refresh_requests: mock.stats.refreshCalls, bad_refresh: mock.stats.badRefresh, user_still_authorized: stillAuthed };
+    refresh_requests: mock.stats.refreshCalls, bad_refresh: mock.stats.badRefresh, user_still_authorized: stillAuthed,
+    unexpected: unexpectedFailures(settled) };
   if (singleFlight) check('single-flight refresh: 10/10 calls succeed, 1 refresh', ok === 10 && mock.stats.refreshCalls === 1, detail);
-  else check('without single-flight the race breaks calls (expected failure mode)', ok < 10, detail);
+  else check('without single-flight the race breaks calls (expected failure mode)',
+    ok >= 1 && ok < 10 && mock.stats.refreshCalls > 1 && mock.stats.badRefresh >= 1 && detail.unexpected.length === 0, detail);
   mock.close();
 }
 
@@ -145,9 +150,11 @@ for (const singleFlight of [false, true]) {
   const settled = await Promise.allSettled([auth, auth2].flatMap((x) => Array.from({ length: 5 }, () =>
     githubGetRepo(x, 'app-user-a', { owner: 'alice', repo: 'private-notes' }))));
   const ok = settled.filter((s) => s.status === 'fulfilled' && s.value.status === 200).length;
-  check('two replicas, in-process single-flight only: race still breaks calls (expected failure mode)', ok < 10,
+  const unexpected = unexpectedFailures(settled);
+  check('two replicas, in-process single-flight only: race still breaks calls (expected failure mode)',
+    ok >= 1 && ok < 10 && mock.stats.refreshCalls === 2 && mock.stats.badRefresh >= 1 && unexpected.length === 0,
     { ok_calls: ok, failed_calls: 10 - ok, refresh_requests: mock.stats.refreshCalls,
-      bad_refresh: mock.stats.badRefresh, user_still_authorized: !!store.get('app-user-a', 'github') });
+      bad_refresh: mock.stats.badRefresh, user_still_authorized: !!store.get('app-user-a', 'github'), unexpected });
   mock.close();
 }
 
@@ -161,7 +168,7 @@ for (const singleFlight of [false, true]) {
   const a = await expectNeedsAuth(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
   const b = await githubGetRepo(auth, 'app-user-b', { owner: 'bob', repo: 'private-notes' });
   const direct = await fetch(new URL('/user', mock.base), { headers: { authorization: `Bearer ${oldA}` } });
-  check('revoke A: grant deleted upstream (204)', rv.revoked, rv);
+  check('revoke A: grant deleted upstream (204)', rv.revoked && rv.status === 204, rv);
   check('revoke A: next A call asks for authorization', a instanceof NeedsAuth, { reason: a?.reason });
   check('revoke A: old A token is dead at the provider (401)', direct.status === 401, { status: direct.status });
   check('revoke A: B still works', b.status === 200);
@@ -306,9 +313,11 @@ for (const singleFlight of [false, true]) {
   // A fresh consent after a failed revoke is new consent and clears pending.
   await consent(auth, 'app-user-b', 'bob');
   mock.setGrantStatus(503);
-  await caught(() => auth.revoke('app-user-b'));
+  const eb = await caught(() => auth.revoke('app-user-b'));
+  const pendingBefore = store.get('app-user-b', 'github')?.revocation_pending === true;
   await consent(auth, 'app-user-b', 'bob');
-  check('a new consent replaces a pending row', store.get('app-user-b', 'github')?.revocation_pending === false);
+  check('a new consent replaces a pending row', eb instanceof RevocationPending && pendingBefore &&
+    store.get('app-user-b', 'github')?.revocation_pending === false);
   mock.close();
 }
 
@@ -320,17 +329,19 @@ for (const singleFlight of [false, true]) {
   const orig = auth.getTokenRecord.bind(auth);
   // 401 while a revoke became pending mid-call.
   auth.getTokenRecord = async (u) => { const r = await orig(u); store.markRevocationPending(u, 'github'); mock.revokeExternally('alice'); return r; };
-  await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
-  check('401 on a revocation-pending row keeps the row for revoke()', store.get('app-user-a', 'github')?.revocation_pending === true);
+  const e401 = await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
+  check('401 on a revocation-pending row keeps the row for revoke()', /already replaced or is being revoked/.test(e401?.message) &&
+    store.get('app-user-a', 'github')?.revocation_pending === true, { error: e401?.message });
   store.delete('app-user-a', 'github');
   await consent(auth, 'app-user-a', 'alice');
   // 401 for an old token after the user re-consented mid-call.
   auth.getTokenRecord = async (u) => { const r = await orig(u); mock.revokeExternally('alice'); await consent(auth, 'app-user-a', 'alice'); return r; };
-  await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
+  const eOld = await caught(() => githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }));
   auth.getTokenRecord = orig;
   let after;
   try { after = await githubGetRepo(auth, 'app-user-a', { owner: 'alice', repo: 'private-notes' }); } catch (e) { after = { error: e.message }; }
-  check('401 for an old token does not delete the newer row', after.status === 200, after);
+  check('401 for an old token does not delete the newer row', /already replaced/.test(eOld?.message) && after.status === 200 &&
+    after.full_name === 'alice/private-notes', { ...after, first_error: eOld?.message });
   mock.close();
 }
 {
@@ -340,9 +351,10 @@ for (const singleFlight of [false, true]) {
   const orig = auth.tokenRequest.bind(auth);
   // bad_refresh_token while a revoke became pending mid-refresh.
   auth.tokenRequest = async (p) => { store.markRevocationPending('app-user-a', 'github'); mock.revokeExternally('alice'); return orig(p); };
-  await caught(() => auth.refresh('app-user-a', store.get('app-user-a', 'github')));
+  const eRef = await caught(() => auth.refresh('app-user-a', store.get('app-user-a', 'github')));
   auth.tokenRequest = orig;
-  check('bad_refresh_token on a revocation-pending row keeps the row', store.get('app-user-a', 'github')?.revocation_pending === true);
+  check('bad_refresh_token on a revocation-pending row keeps the row', /token changed while refreshing/.test(eRef?.message) &&
+    store.get('app-user-a', 'github')?.revocation_pending === true, { error: eRef?.message });
   store.delete('app-user-a', 'github');
   await consent(auth, 'app-user-a', 'alice');
   await new Promise((r) => setTimeout(r, 1200));
@@ -354,7 +366,7 @@ for (const singleFlight of [false, true]) {
   auth.tokenRequest = orig;
   const row = store.get('app-user-a', 'github');
   check('bad_refresh_token after another writer refreshed keeps the newer row',
-    !!row && mock.tokenWorks(row.access_token) && !(e instanceof NeedsAuth), { error: e?.message });
+    !!row && mock.tokenWorks(row.access_token) && /token changed while refreshing/.test(e?.message), { error: e?.message });
   mock.close();
 }
 

@@ -85,9 +85,12 @@ export function startMcpServer({ auth, issuer, elicitations, consentBase, varian
     return server;
   }
 
+  // RFC 9728 metadata URL. This demo does not serve the document: its
+  // tokens come from mcp/tokens.mjs, not from a discoverable auth server.
   const unauthorized = (res, why) => {
+    const u = new URL(resource);
     res.writeHead(401, { 'content-type': 'application/json',
-      'www-authenticate': `Bearer error="invalid_token", resource_metadata="${resource}/.well-known/oauth-protected-resource"` });
+      'www-authenticate': `Bearer error="invalid_token", resource_metadata="${u.origin}/.well-known/oauth-protected-resource${u.pathname}"` });
     res.end(JSON.stringify({ error: 'invalid_token', error_description: why }));
   };
 

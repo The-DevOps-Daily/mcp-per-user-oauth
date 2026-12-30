@@ -15,8 +15,7 @@ const WARMUP = 500;
 const USERS = 1000; // rows in the table, so the lookup is not on a 2-row table
 const stamp = stampOf(['scripts/bench-store-overhead.mjs', 'tokenstore/store.mjs', 'tokenstore/crypto.mjs',
   'tokenstore/github.mjs'], { N, WARMUP, USERS });
-rmSync(join(import.meta.dirname, '..', 'results', 'store-overhead.jsonl'), { force: true });
-const log = openRun('store-overhead.jsonl', stamp);
+const log = openRun('store-overhead.jsonl', stamp, { replace: true });
 const dir = mkdtempSync(join(tmpdir(), 'tokbench-'));
 const store = new TokenStore(join(dir, 'b.db'), loadKeys(`k1:${randomBytes(32).toString('base64')}`));
 const auth = new GitHubUserAuth({ store, clientId: 'x', clientSecret: 'y', redirectUri: 'http://127.0.0.1/cb' });

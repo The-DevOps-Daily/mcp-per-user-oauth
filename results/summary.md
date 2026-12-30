@@ -1,6 +1,6 @@
 # Results
 
-## Offline checks (token store vs mock GitHub), stamp f970acf894caa54a
+## Offline checks (token store vs mock GitHub), stamp ad8e1b8296074854
 
 42 of 42 checks pass.
 
@@ -14,11 +14,11 @@
 | no plaintext ghu_/ghr_ token in the database row (decrypted row does have one) | yes |  |
 | replayed OAuth state is rejected | yes | `{"error":"unknown, reused or expired state"}` |
 | code without PKCE verifier is refused | yes |  |
-| expired token refreshed transparently | yes | `{"status":200,"refreshes":1,"first_call_ms":23.24}` |
+| expired token refreshed transparently | yes | `{"status":200,"refreshes":1,"first_call_ms":37.76}` |
 | refresh token rotated on refresh | yes |  |
-| without single-flight the race breaks calls (expected failure mode) | yes | `{"single_flight":false,"ok_calls":1,"failed_calls":9,"refresh_requests":10,"bad_refresh":9,"user_still_authorized":true}` |
-| single-flight refresh: 10/10 calls succeed, 1 refresh | yes | `{"single_flight":true,"ok_calls":10,"failed_calls":0,"refresh_requests":1,"bad_refresh":0,"user_still_authorized":true}` |
-| two replicas, in-process single-flight only: race still breaks calls (expected failure mode) | yes | `{"ok_calls":5,"failed_calls":5,"refresh_requests":2,"bad_refresh":1,"user_still_authorized":true}` |
+| without single-flight the race breaks calls (expected failure mode) | yes | `{"single_flight":false,"ok_calls":1,"failed_calls":9,"refresh_requests":10,"bad_refresh":9,"user_still_authorized":true,"unexpected":[]}` |
+| single-flight refresh: 10/10 calls succeed, 1 refresh | yes | `{"single_flight":true,"ok_calls":10,"failed_calls":0,"refresh_requests":1,"bad_refresh":0,"user_still_authorized":true,"unexpected":[]}` |
+| two replicas, in-process single-flight only: race still breaks calls (expected failure mode) | yes | `{"ok_calls":5,"failed_calls":5,"refresh_requests":2,"bad_refresh":1,"user_still_authorized":true,"unexpected":[]}` |
 | revoke A: grant deleted upstream (204) | yes | `{"revoked":true,"status":204,"refreshed":false}` |
 | revoke A: next A call asks for authorization | yes | `{"reason":"no token"}` |
 | revoke A: old A token is dead at the provider (401) | yes | `{"status":401}` |
@@ -43,22 +43,22 @@
 | tool calls are blocked while revocation is pending | yes |  |
 | retry after the outage: 204, row deleted, token dead upstream | yes | `{"revoked":true,"status":204,"refreshed":false}` |
 | a new consent replaces a pending row | yes |  |
-| 401 on a revocation-pending row keeps the row for revoke() | yes |  |
-| 401 for an old token does not delete the newer row | yes | `{"status":200,"full_name":"alice/private-notes","private":true}` |
-| bad_refresh_token on a revocation-pending row keeps the row | yes |  |
+| 401 on a revocation-pending row keeps the row for revoke() | yes | `{"error":"user app-user-a: rejected token was already replaced or is being revoked"}` |
+| 401 for an old token does not delete the newer row | yes | `{"status":200,"full_name":"alice/private-notes","private":true,"first_error":"user app-user-a: rejected token was already replaced or is being revoked"}` |
+| bad_refresh_token on a revocation-pending row keeps the row | yes | `{"error":"user app-user-a: token changed while refreshing, retry"}` |
 | bad_refresh_token after another writer refreshed keeps the newer row | yes | `{"error":"user app-user-a: token changed while refreshing, retry"}` |
 | a refresh that finishes after a revoke started does not hand out the token | yes | `{"error":"user app-user-a: revocation pending (revocation not confirmed upstream)"}` |
 
-## Token store cost per call, no refresh (Cortex-A72, 4 cores, Node v24.24.0), stamp b975afdd2e99be1c
+## Token store cost per call, no refresh (Cortex-A72, 4 cores, Node v24.24.0), stamp 739ee1ee08596dbb
 
 | Path | n | median µs (95% CI) | p95 µs (95% CI) |
 |---|---|---|---|
-| in-memory map | 5000 | 3.2 (3.2 to 3.2) | 7.8 (7.7 to 7.9) |
-| token store (sqlite + decrypt) | 5000 | 248.5 (243.1 to 252.8) | 712.7 (687.0 to 733.8) |
+| in-memory map | 5000 | 3.5 (3.5 to 3.5) | 8.6 (8.4 to 8.7) |
+| token store (sqlite + decrypt) | 5000 | 201.5 (198.7 to 204.5) | 418.6 (404.3 to 431.2) |
 
-## MCP server: attacks per variant, stamp e177a2c21c2ed0e9
+## MCP server: attacks per variant, stamp 5e9e72537fd41880
 
-89 of 89 checks pass. "open" means the attack read another user's private repo.
+90 of 90 checks pass. "open" means the attack read another user's private repo.
 
 | Variant | elicitation-link-phishing | token-shared-across-users | identity-from-argument | session-id-reuse | token-for-another-server |
 |---|---|---|---|---|---|
@@ -160,3 +160,4 @@
 | no-connect-check | no token: 401 with WWW-Authenticate resource_metadata | yes | `{"status":401}` |
 | no-connect-check | GitHub never saw an MCP access token (no passthrough) | yes | `{"leaked":0}` |
 | no-connect-check | opened exactly: elicitation-link-phishing | yes | `{"opened":["elicitation-link-phishing"]}` |
+| all | every variant ran every attack | yes |  |

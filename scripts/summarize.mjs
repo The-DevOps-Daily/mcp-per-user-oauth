@@ -35,6 +35,7 @@ if (has('store-overhead.jsonl')) {
 
 if (has('mcp.jsonl')) {
   const r = readRun('mcp.jsonl');
+  if (!r.some((x) => x.done)) throw new Error('mcp.jsonl has no completion record: the run did not finish');
   const checks = r.filter((x) => x.check);
   const m = r.find((x) => x.matrix).matrix;
   const attacks = Object.keys(Object.values(m)[0]);
